@@ -32,7 +32,7 @@ const ugx = (n) => `UGX ${n.toLocaleString('en')}`;
 const plural = (n, one, many) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 
 // Which bar a completed payment adds to.
-const SOURCE = { subscription: 'subscriptions', renewal: 'subscriptions', ppv: 'payPerView', votes: 'votes', vip: 'votes', ticket: 'tickets' };
+const SOURCE = { subscription: 'subscriptions', renewal: 'subscriptions', ppv: 'payPerView', votes: 'votes', vip: 'votes', registration: 'votes', ticket: 'tickets' };
 
 const revenueByMonth = async (now) => {
     const from = monthStart(now, -(MONTHS - 1));
@@ -68,6 +68,7 @@ const PAYMENT_ACTION = {
     ppv: { action: 'Title rented', tone: 'success' },
     votes: { action: 'Votes bought', tone: 'gold' },
     vip: { action: 'VIP pass bought', tone: 'gold' },
+    registration: { action: 'Registration fee paid', tone: 'gold' },
     ticket: { action: 'Tickets sold', tone: 'brand' },
 };
 
@@ -108,6 +109,7 @@ const recentActivity = async (now, { money }) => {
         ...orders.map((o) => {
             const what = o.kind === 'votes' ? `${plural(o.votes, 'vote', 'votes')} in ${title.get(o.campaignId) ?? 'a campaign'}`
                 : o.kind === 'vip' ? title.get(o.campaignId) ?? 'A campaign'
+                    : o.kind === 'registration' ? `${o.itemName || 'A contestant'} in ${title.get(o.campaignId) ?? 'a campaign'}`
                     : o.itemName || 'Streaming';
             return { id: `pay-${o.id}`, ...PAYMENT_ACTION[o.kind], detail: `${what} · ${o.amountUGX ? ugx(o.amountUGX) : 'free'}${o.method ? ` by ${o.method}` : ''}`, at: o.completedAt };
         }),

@@ -1,7 +1,7 @@
 import prisma from '../../utils/db.mjs';
 import { AppError } from '../../utils/AppError.js';
 import { invalidateSite } from '../../utils/sockets.js';
-import { assertCampaign, toContestant } from './campaigns.mjs';
+import { assertCampaign, toStudioContestant } from './campaigns.mjs';
 import { dropFiles, storeImages } from '../streaming/media.mjs';
 
 /**
@@ -23,11 +23,14 @@ const saving = async (number, write) => {
     }
 };
 
-/** Contestants in number order, for the Studio. */
+/**
+ * Contestants in number order, for the Studio: with their audition link and
+ * whether their registration fee is paid (the organiser portal leaves those out).
+ */
 export const listContestants = async (campaignId) => {
     await assertCampaign(campaignId);
     const rows = await prisma.contestant.findMany({ where: { campaignId }, orderBy: { number: 'asc' } });
-    return rows.map(toContestant);
+    return rows.map(toStudioContestant);
 };
 
 export const createContestant = async (campaignId, { number, ...data }) => {
@@ -37,7 +40,7 @@ export const createContestant = async (campaignId, { number, ...data }) => {
     await storeImages(data, ['photo']);
     const row = await saving(next, () => prisma.contestant.create({ data: { ...data, campaignId, number: next } }));
     invalidateSite('campaigns', { id: campaignId });
-    return toContestant(row);
+    return toStudioContestant(row);
 };
 
 export const updateContestant = async (id, patch) => {
@@ -47,7 +50,7 @@ export const updateContestant = async (id, patch) => {
     const row = await saving(patch.number, () => prisma.contestant.update({ where: { id }, data }));
     if (current.photo !== row.photo) dropFiles([current.photo]);
     invalidateSite('campaigns', { id: current.campaignId });
-    return toContestant(row);
+    return toStudioContestant(row);
 };
 
 export const deleteContestant = async (id) => {
@@ -55,6 +58,8 @@ export const deleteContestant = async (id) => {
     // Already gone: nothing to do.
     if (!current) return;
     if (current.importedVotes + current.platformVotes > 0) throw new AppError("This contestant has votes, so they can't be removed.", 409);
+    // Their payment would point at nobody, and it's the client's record of who registered.
+    if (current.registrationPaidAt) throw new AppError("This contestant's registration fee is paid, so they can't be removed.", 409);
     await prisma.contestant.delete({ where: { id } });
     dropFiles([current.photo]);
     invalidateSite('campaigns', { id: current.campaignId });
@@ -76,7 +81,7 @@ export const addContestants = async (campaignId, rows) => {
         prisma.$transaction(rows.map((row, i) => prisma.contestant.create({ data: { ...row, campaignId, number: start + i } }))),
     );
     invalidateSite('campaigns', { id: campaignId });
-    return created.map(toContestant);
+    return created.map(toStudioContestant);
 };
 
 /**
@@ -102,7 +107,7 @@ export const moveContestant = async (id, step) => {
         invalidateSite('campaigns', { id: row.campaignId });
     }
     const rows = await prisma.contestant.findMany({ where: { campaignId: row.campaignId }, orderBy: { number: 'asc' } });
-    return rows.map(toContestant);
+    return rows.map(toStudioContestant);
 };
 
 /** A contestant's campaign id, for ownership checks. */

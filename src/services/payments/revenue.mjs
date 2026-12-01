@@ -7,12 +7,17 @@ import prisma from '../../utils/db.mjs';
  * circular import.
  */
 
-const empty = () => ({ votesUGX: 0, vipUGX: 0, orders: 0, vipVoters: 0, paidVotes: 0 });
+const empty = () => ({ votesUGX: 0, vipUGX: 0, registrationUGX: 0, orders: 0, vipVoters: 0, paidVotes: 0, registrations: 0 });
+
+// What organisers share in: votes and VIP passes. Registration fees (client docs/21) are The Artistry360's own.
+const VOTE_KINDS = ['votes', 'vip'];
 
 /**
- * Revenue per campaign.
+ * Revenue per campaign. `orders` counts vote and VIP payments; registration
+ * fees are apart (`registrationUGX`, `registrations`), so nothing an organiser
+ * is shown or paid from includes them.
  * @param {string[]} campaignIds
- * @returns {Promise<Map<string, { votesUGX: number, vipUGX: number, orders: number, vipVoters: number, paidVotes: number }>>}
+ * @returns {Promise<Map<string, { votesUGX: number, vipUGX: number, registrationUGX: number, orders: number, vipVoters: number, paidVotes: number, registrations: number }>>}
  */
 export const revenueByCampaign = async (campaignIds) => {
     const out = new Map(campaignIds.map((id) => [id, empty()]));
@@ -26,6 +31,11 @@ export const revenueByCampaign = async (campaignIds) => {
     for (const r of rows) {
         const t = out.get(r.campaignId);
         if (!t) continue;
+        if (r.kind === 'registration') {
+            t.registrationUGX += r._sum.amountUGX ?? 0;
+            t.registrations += r._count._all;
+            continue;
+        }
         t.orders += r._count._all;
         if (r.kind === 'vip') {
             t.vipUGX += r._sum.amountUGX ?? 0;
@@ -44,6 +54,9 @@ export const pendingVotingPayments = () => prisma.paymentOrder.count({ where: { 
 /** Whether anyone has paid, or started paying, for a campaign: such a campaign can't be deleted. */
 export const campaignHasOrders = async (campaignId) => Boolean(await prisma.paymentOrder.count({ where: { campaignId, status: { in: ['pending', 'completed', 'reversed'] } } }));
 
-/** Completed orders for some campaigns, newest first. No payer details are kept, so none are returned. */
+/**
+ * Completed vote and VIP orders for some campaigns, newest first: what an
+ * organiser sees (registration fees aren't theirs). No payer details are kept, so none are returned.
+ */
 export const completedOrdersFor = (campaignIds) =>
-    prisma.paymentOrder.findMany({ where: { module: 'voting', status: 'completed', campaignId: { in: campaignIds } }, orderBy: { createdAt: 'desc' } });
+    prisma.paymentOrder.findMany({ where: { module: 'voting', status: 'completed', kind: { in: VOTE_KINDS }, campaignId: { in: campaignIds } }, orderBy: { createdAt: 'desc' } });

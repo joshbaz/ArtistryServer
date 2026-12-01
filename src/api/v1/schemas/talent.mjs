@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { imageField, objectId, text } from './common.mjs';
+import { youtubeId } from '../../../utils/youtube.mjs';
 
 /** The scales the Studio's form offers (client utils/talent.js). Disciplines, places and languages are editable lists. */
 const EXPERIENCE = ['New (under 1 year)', '1–3 years', '3–5 years', '5–10 years', '10+ years'];
@@ -77,21 +78,6 @@ export const profilesQuery = z.object({
 });
 
 /* Monologues */
-
-const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtube-nocookie.com']);
-
-/** The 11-character video id from any YouTube link (watch, youtu.be, shorts, embed, live), or null. */
-export const youtubeId = (value) => {
-    let url;
-    try {
-        url = new URL(value);
-    } catch {
-        return null;
-    }
-    if (url.protocol !== 'https:' || !YOUTUBE_HOSTS.has(url.hostname)) return null;
-    const id = url.hostname === 'youtu.be' ? url.pathname.slice(1) : url.searchParams.get('v') ?? url.pathname.match(/^\/(?:shorts|embed|live)\/([^/]+)/)?.[1];
-    return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
-};
 
 const isHttps = (v) => {
     try {

@@ -24,7 +24,8 @@ const monthStart = (now, offset) => {
 };
 
 // Which part of the site a payment came from.
-const SOURCE = { votes: 'votes', vip: 'vip', subscription: 'plans', renewal: 'plans', ppv: 'rentals', ticket: 'tickets' };
+// A registration fee (client docs/21) is a voting payment: counted with votes.
+const SOURCE = { votes: 'votes', vip: 'vip', registration: 'votes', subscription: 'plans', renewal: 'plans', ppv: 'rentals', ticket: 'tickets' };
 
 const changed = () => {
     invalidate('admin', ['admin', 'maintenance']);

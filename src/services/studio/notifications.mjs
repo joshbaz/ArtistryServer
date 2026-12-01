@@ -28,6 +28,7 @@ export const EVENTS = {
     'payout-request': { label: 'An organiser requests a payout', roles: ['finance'], defaultFor: ['finance'] },
     'maintenance-due': { label: 'The system maintenance balance reaches its payout amount', roles: ['finance'], defaultFor: ['finance'] },
     'ticket-refund': { label: 'A ticket payment arrives after its seats were sold (refund it)', roles: ['finance'], defaultFor: ['finance'] },
+    'registration-refund': { label: "A contestant's registration fee is paid twice (refund it)", roles: ['finance'], defaultFor: ['finance'] },
 };
 
 /** The emails a role may choose. A Super Admin may choose them all. */

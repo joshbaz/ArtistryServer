@@ -132,6 +132,9 @@ model Campaign {
   vipPriceUGX        Int
   vipDailyVotes      Int
   vipTicketPerk      String     @default("")
+  // The school's registration fee, paid once per contestant to unlock their audition video for everyone
+  // (client docs/21). Null: no fee, and the videos play freely. Like the prices, a change reaches only new payments.
+  registrationFeeUGX Int?
   // Set by hand only when the result was decided elsewhere.
   winner             String?
   // Totals from before per-vote tracking.
@@ -161,6 +164,10 @@ model Contestant {
   importedVotes Int      @default(0)
   // Votes cast on the platform: only the vote services increment it.
   platformVotes Int      @default(0)
+  // The audition video's YouTube link (usually unlisted). Studio only: /voting gets the video id, and only once unlocked.
+  auditionUrl        String?
+  // When PesaPal confirmed this contestant's registration fee; null while unpaid. Only payments set or clear it.
+  registrationPaidAt DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -325,7 +332,7 @@ model PaymentOrder {
   reference          String    @unique
   // voting | streaming
   module             String
-  // votes | vip (voting); subscription | renewal | ppv (streaming)
+  // votes | vip | registration (voting); subscription | renewal | ppv (streaming); ticket (tickets)
   kind               String
   campaignId         String?   @db.ObjectId
   participantId      String?   @db.ObjectId

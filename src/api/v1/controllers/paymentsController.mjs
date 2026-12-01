@@ -8,7 +8,7 @@ import { guardTries } from '../../../services/tickets/accessCodes.mjs';
 
 /**
  * POST /payments/orders → { reference, redirectUrl }: the page sends the payer to PesaPal.
- * Votes need no sign-in; a VIP pass, a plan or a rental is for the signed-in member (optionalMember).
+ * Votes and a registration fee need no sign-in; a VIP pass, a plan or a rental is for the signed-in member (optionalMember).
  */
 export const createOrder = async (req, res) => {
     const { kind, campaignId, participantId, votes, planId, titleId, expectedPriceUGX } = req.body;
@@ -22,6 +22,10 @@ export const createOrder = async (req, res) => {
         const { eventId, items, buyer, answers } = req.body;
         // Refused access codes count against the IP here as on the unlock check, so neither can be used to guess them.
         res.status(201).json({ data: await guardTries(req.ip, () => orders.createTicketOrder({ eventId, items, buyer, answers }), `order ${eventId}`) });
+        return;
+    }
+    if (kind === 'registration') {
+        res.status(201).json({ data: await orders.createRegistrationOrder({ campaignId, participantId }) });
         return;
     }
     const order = kind === 'vip'

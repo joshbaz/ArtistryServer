@@ -3,7 +3,7 @@ import prisma from '../../utils/db.mjs';
 import { env } from '../../env.mjs';
 import { AppError } from '../../utils/AppError.js';
 import { invalidate, invalidateMember, invalidateSite } from '../../utils/sockets.js';
-import { openForVotes } from '../voting/campaigns.mjs';
+import { chargesRegistration, openForVotes } from '../voting/campaigns.mjs';
 import { activePass, grantPass, revokePassFor } from '../voting/vip.mjs';
 import { sendVipEmail } from '../voting/vipEmail.mjs';
 import { getStatus, submitOrder } from './pesapal.mjs';
@@ -18,6 +18,7 @@ import { issueTickets, toIssued } from '../tickets/tickets.mjs';
 import { sendTicketsEmail } from '../tickets/email.mjs';
 import { ticketsChanged } from '../tickets/events.mjs';
 import { notifyStaff } from '../studio/notifications.mjs';
+import { recordChange } from '../system/audit.mjs';
 
 /**
  * Checkout orders (10-voting.md, decision 3). An order is made here, paid on
@@ -146,6 +147,52 @@ export const createVipOrder = async ({ campaignId, participantId, memberId }) =>
         { kind: 'vip', campaignId, participantId, memberId, votes: campaign.vipDailyVotes, amountUGX: campaign.vipPriceUGX },
         `VIP voter pass, ${campaign.title} (${campaign.vipDailyVotes} votes now for ${contestant.fullName})`,
     );
+};
+
+/**
+ * Start paying a contestant's registration fee (client docs/21), which opens
+ * their audition video for everyone. Anyone may pay, with no sign-in, once
+ * per contestant, in any voting phase: it's the school's fee, not a vote. The
+ * fee is the campaign's now, whatever the page showed.
+ * @returns {Promise<{ reference: string, redirectUrl: string }>}
+ */
+export const createRegistrationOrder = async ({ campaignId, participantId }) => {
+    const campaign = await prisma.campaign.findUnique({ where: { id: campaignId } });
+    if (!campaign || campaign.publishStatus !== 'published') throw new AppError('Campaign not found.', 404);
+    const contestant = await prisma.contestant.findUnique({ where: { id: participantId } });
+    if (contestant?.campaignId !== campaignId) throw new AppError("That contestant isn't in this campaign.", 422);
+    if (!chargesRegistration(campaign)) throw new AppError('This campaign has no registration fee.', 409, { code: 'no_fee' });
+    if (contestant.registrationPaidAt) throw new AppError('The registration fee for this contestant is already paid.', 409, { code: 'already_paid' });
+    return checkout(
+        { kind: 'registration', campaignId, participantId, votes: 0, amountUGX: campaign.registrationFeeUGX, itemName: contestant.fullName },
+        `Registration fee for ${contestant.fullName}, ${campaign.title}`,
+    );
+};
+
+// On MongoDB, Prisma's `field: null` filter doesn't match a field that was never written.
+const unpaid = { OR: [{ registrationPaidAt: null }, { registrationPaidAt: { isSet: false } }] };
+
+/**
+ * A completed registration payment opens the contestant's video, once. A
+ * second one for the same contestant (two people paying at once) opens
+ * nothing more: it stays a completed payment and Finance is told to refund it.
+ * @returns {Promise<boolean>} whether this payment was the one that opened it
+ */
+const unlockAudition = async (tx, order, now) => {
+    const { count } = await tx.contestant.updateMany({ where: { id: order.participantId, ...unpaid }, data: { registrationPaidAt: now } });
+    return count > 0;
+};
+
+/**
+ * A reversed registration payment locks the video again, unless another
+ * completed one still covers the contestant.
+ * @returns {Promise<boolean>} whether it was locked again
+ */
+const relockAudition = async (tx, order) => {
+    const covered = await tx.paymentOrder.count({ where: { kind: 'registration', participantId: order.participantId, status: 'completed', id: { not: order.id } } });
+    if (covered) return false;
+    await tx.contestant.update({ where: { id: order.participantId }, data: { registrationPaidAt: null } });
+    return true;
 };
 
 /**
@@ -299,6 +346,7 @@ const settle = async (order) => {
             return prisma.paymentOrder.findUnique({ where: { id: order.id } });
         }
         let issued = null;
+        let unlocked = false;
         const done = await prisma.$transaction(async (tx) => {
             const { count } = await tx.paymentOrder.updateMany({
                 where: { id: order.id, status: order.status, ...(order.status === 'failed' ? { OR: [{ statusNote: null }, { statusNote: { isSet: false } }, { statusNote: 'expired' }] } : {}) },
@@ -309,6 +357,7 @@ const settle = async (order) => {
                 await tx.contestant.update({ where: { id: order.participantId }, data: { platformVotes: { increment: order.votes } } });
             }
             if (count && order.kind === 'vip' && order.memberId) await grantPass(tx, order, order.votes, now);
+            if (count && order.kind === 'registration') unlocked = await unlockAudition(tx, order, now);
             if (count && order.module === 'streaming') {
                 if (order.titleId) await grantRental(tx, order, now);
                 else await grantPlan(tx, order, paid.method);
@@ -330,6 +379,20 @@ const settle = async (order) => {
                 });
             }
         }
+        if (done && order.kind === 'registration') {
+            if (unlocked) {
+                recordChange(null, 'registration-fee', order.participantId, { registrationPaidAt: null }, { registrationPaidAt: now.toISOString(), reference: order.reference });
+            } else {
+                // Someone else paid first: the video was already open, and the money goes back by hand.
+                console.error(`Registration order ${order.reference} was paid after the fee was already paid; refund it`);
+                notifyStaff('registration-refund', {
+                    subject: `Refund a registration fee: ${order.reference}`,
+                    heading: 'A registration fee was paid twice',
+                    lines: [`Order ${order.reference} paid the registration fee for ${order.itemName || 'a contestant'}, but it had already been paid, so this payment opened nothing new. Refund it in PesaPal.`],
+                    path: '/studio/voting/transactions',
+                });
+            }
+        }
         if (done) {
             // The new VIP voter's pass by email: their daily votes, ticket code and the account to sign in with.
             if (order.kind === 'vip' && order.memberId) sendVipEmail({ campaignId: order.campaignId, memberId: order.memberId });
@@ -343,6 +406,7 @@ const settle = async (order) => {
         changed(order);
     } else if (paid.state === 'reversed' && order.status !== 'failed') {
         // A refunded or charged-back payment takes its votes back with it.
+        let relocked = false;
         const undone = await prisma.$transaction(async (tx) => {
             const { count } = await tx.paymentOrder.updateMany({ where: { id: order.id, status: order.status }, data: { status: order.status === 'completed' ? 'reversed' : 'failed' } });
             if (count && order.status === 'completed' && order.participantId && order.votes) {
@@ -350,6 +414,7 @@ const settle = async (order) => {
             }
             if (count && order.status === 'completed' && order.kind === 'vip') await revokePassFor(tx, order.id);
             if (count && order.status === 'completed' && order.kind === 'ticket') await voidOrderTickets(tx, order);
+            if (count && order.status === 'completed' && order.kind === 'registration') relocked = await relockAudition(tx, order);
             if (count && order.status === 'completed' && order.module === 'streaming') {
                 if (order.titleId) await revokeRental(tx, order);
                 else await revokePlan(tx, order);
@@ -358,6 +423,7 @@ const settle = async (order) => {
         });
         // Reversed before it completed: its held seats go back.
         if (undone && order.status === 'pending' && order.kind === 'ticket') await releaseHold(order);
+        if (relocked) recordChange(null, 'registration-fee', order.participantId, { registrationPaidAt: 'paid' }, { registrationPaidAt: null, reversed: order.reference });
         if (undone) changed(order);
     }
     return prisma.paymentOrder.findUnique({ where: { id: order.id } });
@@ -543,7 +609,7 @@ export const checkForStudio = async (reference) => {
     }
 
     const pesapal = { status: after.pesapalStatus ?? '', note: after.pesapalNote ?? '' };
-    const what = after.module === 'streaming' ? (after.titleId ? 'The rental is on.' : "The plan's time was added.") : `${after.votes.toLocaleString('en')} vote${after.votes === 1 ? '' : 's'} added.`;
+    const what = after.module === 'streaming' ? (after.titleId ? 'The rental is on.' : "The plan's time was added.") : after.kind === 'registration' ? 'The audition video is open.' : `${after.votes.toLocaleString('en')} vote${after.votes === 1 ? '' : 's'} added.`;
     const message = {
         completed: before.status === 'completed' ? 'Already paid. Nothing to add.' : `PesaPal confirms it's paid. ${what}`,
         pending: pendingMessage(after),

@@ -5,6 +5,7 @@ import { campaignEndsAt, campaignPhase, campaignStartsAt, isDay } from './phase.
 import { campaignHasOrders, pendingVotingPayments, revenueByCampaign } from '../payments/revenue.mjs';
 import { recordChange } from '../system/audit.mjs';
 import { dropFiles, storeImages } from '../streaming/media.mjs';
+import { youtubeId } from '../../utils/youtube.mjs';
 
 /**
  * Voting campaigns (client/docs/10-voting.md). Every figure the clients show
@@ -16,7 +17,7 @@ import { dropFiles, storeImages } from '../streaming/media.mjs';
 export const MIN_CONTESTANTS = 2;
 // What a vote and VIP cost and give. The Studio may change them at any time: each order keeps the
 // price and votes it was made with, and each VIP pass its daily votes, so a change only reaches new purchases.
-const PRICE_FIELDS = ['votePriceUGX', 'vipPriceUGX', 'vipDailyVotes'];
+const PRICE_FIELDS = ['votePriceUGX', 'vipPriceUGX', 'vipDailyVotes', 'registrationFeeUGX'];
 const HOURS_48 = 48 * 60 * 60 * 1000;
 
 const notFound = () => new AppError('Campaign not found.', 404);
@@ -25,6 +26,28 @@ const notFound = () => new AppError('Campaign not found.', 404);
 export const toContestant = ({ id, campaignId, fullName, number, photo, bio, importedVotes, platformVotes }) => ({
     id, campaignId, fullName, number, photo, bio, votes: importedVotes + platformVotes,
 });
+
+/** The Studio's view of a contestant: also their audition link and whether their registration fee is paid (client docs/21). */
+export const toStudioContestant = (row) => ({
+    ...toContestant(row),
+    auditionUrl: row.auditionUrl ?? '',
+    registrationPaidAt: iso(row.registrationPaidAt),
+});
+
+/** Whether paying the campaign's registration fee is how its audition videos open. */
+export const chargesRegistration = (campaign) => Boolean(campaign.registrationFeeUGX);
+
+/**
+ * A contestant's audition video as /voting gets it: null without one;
+ * locked while the campaign charges a fee nobody has paid for them, and then
+ * neither the link nor the video id is in the answer; else the video id.
+ */
+export const auditionOf = (campaign, row) => {
+    const videoId = row.auditionUrl ? youtubeId(row.auditionUrl) : null;
+    if (!videoId) return null;
+    if (chargesRegistration(campaign) && !row.registrationPaidAt) return { locked: true };
+    return { locked: false, videoId };
+};
 
 /** Highest first; ties go to the lower number. */
 const byVotes = (a, b) => b.votes - a.votes || a.number - b.number;
@@ -72,6 +95,7 @@ const toPublic = (c, board, now = new Date(), organizerLogo = '') => {
         vipPriceUGX: c.vipPriceUGX,
         vipDailyVotes: c.vipDailyVotes,
         vipTicketPerk: c.vipTicketPerk,
+        registrationFeeUGX: c.registrationFeeUGX ?? null,
         importedVotes: c.importedVotes,
         closedAt: iso(c.closedAt),
         // The campaign's own logo, else its organiser's.
@@ -86,7 +110,7 @@ const toPublic = (c, board, now = new Date(), organizerLogo = '') => {
     };
 };
 
-const NO_REVENUE = { votesUGX: 0, vipUGX: 0, orders: 0, vipVoters: 0 };
+const NO_REVENUE = { votesUGX: 0, vipUGX: 0, registrationUGX: 0, orders: 0, vipVoters: 0 };
 
 /** What the Studio reads: everything, with revenue by source (completed payments, plus money taken before the platform). */
 const toStudio = (c, board, now = new Date(), organizerLogo = '', money = NO_REVENUE) => ({
@@ -97,7 +121,9 @@ const toStudio = (c, board, now = new Date(), organizerLogo = '', money = NO_REV
     takenDown: c.takenDown ? { at: iso(c.takenDown.at), reason: c.takenDown.reason } : null,
     revenueFromVotesUGX: money.votesUGX,
     revenueFromVipUGX: money.vipUGX,
-    revenueUGX: c.importedRevenueUGX + money.votesUGX + money.vipUGX,
+    // The Artistry360's own: never part of an organiser's revenue, share or payouts.
+    revenueFromRegistrationUGX: money.registrationUGX,
+    revenueUGX: c.importedRevenueUGX + money.votesUGX + money.vipUGX + money.registrationUGX,
     orders: money.orders,
     vipVoters: money.vipVoters,
 });
@@ -159,8 +185,16 @@ export const listPublished = async () => {
 export const getPublished = async (id) => {
     const campaign = await prisma.campaign.findUnique({ where: { id } });
     if (!campaign || campaign.publishStatus !== 'published') throw notFound();
-    const [board, logos] = await Promise.all([standingsOf(id), organizerLogos([campaign])]);
-    return { campaign: toPublic(campaign, board, new Date(), logos.get(campaign.organizerId)), participants: board };
+    const [board, logos, videos] = await Promise.all([
+        standingsOf(id),
+        organizerLogos([campaign]),
+        prisma.contestant.findMany({ where: { campaignId: id }, select: { id: true, auditionUrl: true, registrationPaidAt: true } }),
+    ]);
+    const audition = new Map(videos.map((v) => [v.id, auditionOf(campaign, v)]));
+    return {
+        campaign: toPublic(campaign, board, new Date(), logos.get(campaign.organizerId)),
+        participants: board.map((p) => ({ ...p, audition: audition.get(p.id) ?? null })),
+    };
 };
 
 /* Studio */
@@ -195,7 +229,8 @@ export const createCampaign = async (data) => {
     return studioView(campaign);
 };
 
-const pricesOf = (c) => Object.fromEntries(PRICE_FIELDS.map((k) => [k, c[k]]));
+// A campaign from before the fee existed has no such field: the same as none.
+const pricesOf = (c) => Object.fromEntries(PRICE_FIELDS.map((k) => [k, c[k] ?? null]));
 
 /** A campaign's own pictures: uploads go to Spaces and the campaign keeps the link. */
 export const IMAGE_FIELDS = ['image', 'logo'];

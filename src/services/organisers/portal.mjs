@@ -31,8 +31,20 @@ const ownedContestant = async (organizerId, contestantId) => {
     await ownedCampaign(organizerId, campaignId);
 };
 
+/**
+ * Registration fees (client docs/21) are The Artistry360's own: an organiser's
+ * view counts only votes and VIP passes, and never sees an audition link or who paid.
+ */
+const withoutRegistration = ({ revenueFromRegistrationUGX = 0, ...view }) => ({ ...view, revenueUGX: view.revenueUGX - revenueFromRegistrationUGX });
+const forOrganiser = ({ auditionUrl, registrationPaidAt, ...contestant }) => contestant;
+const contestantsForOrganiser = async (work) => {
+    const out = await work;
+    return Array.isArray(out) ? out.map(forOrganiser) : out && forOrganiser(out);
+};
+
 /** The steps to a publishable campaign, for the setup checklist. */
-const withChecklist = (view, board) => {
+const withChecklist = (studio, board) => {
+    const view = withoutRegistration(studio);
     const checklist = {
         details: Boolean(view.title?.trim() && view.description?.trim()),
         banner: Boolean(view.image),
@@ -105,22 +117,22 @@ export const setPublished = async (organizerId, id, published) => {
 
 export const listMyContestants = async (organizerId, campaignId) => {
     await ownedCampaign(organizerId, campaignId);
-    return contestants.listContestants(campaignId);
+    return contestantsForOrganiser(contestants.listContestants(campaignId));
 };
 
 export const addMyContestants = async (organizerId, campaignId, rows) => {
     await ownedCampaign(organizerId, campaignId);
-    return contestants.addContestants(campaignId, rows);
+    return contestantsForOrganiser(contestants.addContestants(campaignId, rows));
 };
 
 export const updateMyContestant = async (organizerId, id, patch) => {
     await ownedContestant(organizerId, id);
-    return contestants.updateContestant(id, patch);
+    return contestantsForOrganiser(contestants.updateContestant(id, patch));
 };
 
 export const moveMyContestant = async (organizerId, id, step) => {
     await ownedContestant(organizerId, id);
-    return contestants.moveContestant(id, step);
+    return contestantsForOrganiser(contestants.moveContestant(id, step));
 };
 
 export const deleteMyContestant = async (organizerId, id) => {

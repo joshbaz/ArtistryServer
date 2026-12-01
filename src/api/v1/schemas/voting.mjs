@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { imageField, objectId, text } from './common.mjs';
+import { youtubeId } from '../../../utils/youtube.mjs';
 
 // The date rules (both set before publishing, closing on or after opening) need the stored campaign,
 // so services/voting/campaigns.mjs checks them.
@@ -11,6 +12,12 @@ export const timeOfDay = z
     .transform((v) => v || null)
     .nullable();
 const wholeAboveZero = z.coerce.number({ error: 'Prices and VIP votes must be whole numbers above 0.' }).int('Prices and VIP votes must be whole numbers above 0.').min(1, 'Prices and VIP votes must be whole numbers above 0.').max(100_000_000);
+
+// The registration fee (client docs/21): null or a whole number of shillings; 0 means no fee, so it's stored as null.
+const feeMessage = 'The registration fee must be a whole number of shillings, or empty for none.';
+const registrationFee = z
+    .union([z.null(), z.literal(''), z.number({ error: feeMessage }).int(feeMessage).min(0, feeMessage).max(100_000_000, feeMessage)], { error: feeMessage })
+    .transform((v) => (v ? v : null));
 
 const campaignFields = {
     title: text(140).pipe(z.string().min(1, 'Give the campaign a title.')),
@@ -28,6 +35,7 @@ const campaignFields = {
     vipPriceUGX: wholeAboveZero,
     vipDailyVotes: wholeAboveZero,
     vipTicketPerk: text(200),
+    registrationFeeUGX: registrationFee,
     winner: text(120).optional(),
     logo: imageField('The logo'),
     prize: text(500),
@@ -48,6 +56,7 @@ export const createCampaignBody = z.object({
     organizerBadge: campaignFields.organizerBadge.default('official'),
     featured: campaignFields.featured.default(false),
     vipTicketPerk: campaignFields.vipTicketPerk.default(''),
+    registrationFeeUGX: registrationFee.default(null),
     logo: campaignFields.logo.default(''),
     prize: campaignFields.prize.default(''),
     rules: campaignFields.rules.default(''),
@@ -72,6 +81,11 @@ const contestantFields = {
     number: z.coerce.number().int('Use a whole number.').min(1, 'Numbers start at 1.').max(100_000),
     photo: imageField('The photo'),
     bio: text(1000),
+    // The audition video: an https YouTube link, or "" / null to clear it. Stored as given; the id is read from it.
+    auditionUrl: z
+        .union([z.null(), z.string().trim().max(500)])
+        .transform((v) => v || null)
+        .refine((v) => v === null || Boolean(youtubeId(v)), 'The audition video must be a YouTube link (youtube.com/watch?v=… or youtu.be/…).'),
 };
 
 export const createContestantBody = z.object({
@@ -79,6 +93,7 @@ export const createContestantBody = z.object({
     number: contestantFields.number.optional(),
     photo: contestantFields.photo.default(''),
     bio: contestantFields.bio.default(''),
+    auditionUrl: contestantFields.auditionUrl.optional(),
 });
 
 export const updateContestantBody = z.object(contestantFields).partial();

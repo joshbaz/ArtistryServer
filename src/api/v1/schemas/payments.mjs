@@ -6,7 +6,7 @@ import { MAX_VOTES } from '../../../services/payments/orders.mjs';
 const voteCount = `Choose between 1 and ${MAX_VOTES.toLocaleString('en')} votes.`;
 
 /**
- * POST payments/orders. Bought votes (anyone), a VIP pass (the signed-in
+ * POST payments/orders. Bought votes or a registration fee (anyone), a VIP pass (the signed-in
  * voter it's for), or on the stream site a plan or a pay-per-view title (the
  * signed-in member). The price is always the server's.
  */
@@ -18,6 +18,8 @@ export const createOrderBody = z.discriminatedUnion('kind', [
         votes: z.coerce.number({ error: voteCount }).int(voteCount).min(1, voteCount).max(MAX_VOTES, voteCount),
     }),
     z.object({ kind: z.literal('vip'), campaignId: objectId, participantId: objectId }),
+    // A contestant's registration fee (client docs/21): anyone, no sign-in. The fee is the campaign's.
+    z.object({ kind: z.literal('registration'), campaignId: objectId, participantId: objectId }),
     z.object({ kind: z.literal('subscription'), planId: key }),
     // Tickets: no sign-in. The price comes from the stored ticket types; the phone is checked, then not kept.
     z.object({

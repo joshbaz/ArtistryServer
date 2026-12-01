@@ -1,6 +1,9 @@
 import prisma from '../../utils/db.mjs';
 import { AppError } from '../../utils/AppError.js';
 
+// Payments that carry votes. A registration fee (client docs/21) carries none, so the vote checks leave it out.
+const VOTE_KINDS = ['votes', 'vip'];
+
 /**
  * Where every vote in a campaign came from, for Studio › Voting › Campaigns
  * › Votes. Worked out from the records themselves (each free vote, each
@@ -67,11 +70,11 @@ export const voteBreakdown = async (campaignId) => {
         freeVoteGroups(campaignId),
         prisma.vipCredit.groupBy({ by: ['participantId'], where: { campaignId }, _sum: { votes: true }, _count: { _all: true } }),
         // Every field grouped on here is always set on an order.
-        prisma.paymentOrder.groupBy({ by: ['participantId', 'kind'], where: { campaignId, module: 'voting', status: 'completed' }, _sum: { votes: true }, _count: { _all: true } }),
+        prisma.paymentOrder.groupBy({ by: ['participantId', 'kind'], where: { campaignId, module: 'voting', status: 'completed', kind: { in: VOTE_KINDS } }, _sum: { votes: true }, _count: { _all: true } }),
         freeVoterCount(campaignId),
         // Orders from before memberId existed have no such field: read the ids rather than group on them.
-        prisma.paymentOrder.findMany({ where: { campaignId, module: 'voting', status: 'completed', memberId: { not: null } }, select: { memberId: true } }),
-        prisma.paymentOrder.count({ where: { campaignId, module: 'voting', status: 'reversed' } }),
+        prisma.paymentOrder.findMany({ where: { campaignId, module: 'voting', status: 'completed', kind: { in: VOTE_KINDS }, memberId: { not: null } }, select: { memberId: true } }),
+        prisma.paymentOrder.count({ where: { campaignId, module: 'voting', status: 'reversed', kind: { in: VOTE_KINDS } } }),
     ]);
 
     const rows = new Map(contestants.map((c) => [c.id, { id: c.id, fullName: c.fullName, number: c.number, counter: c.importedVotes + c.platformVotes, ...zero() }]));
@@ -149,7 +152,7 @@ export const voteLedger = async (campaignId, { type, participantId, memberId, be
             ? prisma.paymentOrder.findMany({
                 where: {
                     campaignId, module: 'voting', status: { in: ['completed', 'reversed'] }, ...contestant,
-                    ...(type ? { kind: type === 'vipInstant' ? 'vip' : 'votes' } : {}),
+                    kind: type ? (type === 'vipInstant' ? 'vip' : 'votes') : { in: VOTE_KINDS },
                     // Paid votes count from when PesaPal confirmed them.
                     ...(at ? { completedAt: at } : { completedAt: { not: null } }),
                 },
