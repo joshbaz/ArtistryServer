@@ -85,7 +85,7 @@ const contestantFields = {
     auditionUrl: z
         .union([z.null(), z.string().trim().max(500)])
         .transform((v) => v || null)
-        .refine((v) => v === null || Boolean(youtubeId(v)), 'The audition video must be a YouTube link (youtube.com/watch?v=… or youtu.be/…).'),
+        .refine((v) => v === null || Boolean(youtubeId(v)), 'The acting video must be a YouTube link (youtube.com/watch?v=… or youtu.be/…).'),
 };
 
 export const createContestantBody = z.object({

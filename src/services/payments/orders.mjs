@@ -609,7 +609,7 @@ export const checkForStudio = async (reference) => {
     }
 
     const pesapal = { status: after.pesapalStatus ?? '', note: after.pesapalNote ?? '' };
-    const what = after.module === 'streaming' ? (after.titleId ? 'The rental is on.' : "The plan's time was added.") : after.kind === 'registration' ? 'The audition video is open.' : `${after.votes.toLocaleString('en')} vote${after.votes === 1 ? '' : 's'} added.`;
+    const what = after.module === 'streaming' ? (after.titleId ? 'The rental is on.' : "The plan's time was added.") : after.kind === 'registration' ? 'The acting video is open.' : `${after.votes.toLocaleString('en')} vote${after.votes === 1 ? '' : 's'} added.`;
     const message = {
         completed: before.status === 'completed' ? 'Already paid. Nothing to add.' : `PesaPal confirms it's paid. ${what}`,
         pending: pendingMessage(after),
