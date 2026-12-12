@@ -23,6 +23,8 @@ const project = z.object({
     image: imageField('The project image'),
 });
 
+export const MAX_PHOTOS = 8;
+
 const talentFields = {
     firstName: text(40).pipe(z.string().min(1, 'Enter a first name.')),
     lastName: text(60),
@@ -39,6 +41,8 @@ const talentFields = {
     shortBio: text(700),
     profileImg: imageField('The profile photo'),
     headerImage: imageField('The header photo'),
+    // Extra photos (poses): each an upload or an https link, in the order shown.
+    photos: z.array(imageField('Each extra photo').pipe(z.string().min(1, 'Each extra photo must be an upload or an https:// link.'))).max(MAX_PHOTOS, `Up to ${MAX_PHOTOS} extra photos.`),
     projects: z.array(project).max(20, 'Up to 20 projects.'),
 };
 
@@ -61,6 +65,7 @@ export const createTalentBody = z.object({
     shortBio: talentFields.shortBio.default(''),
     profileImg: talentFields.profileImg.pipe(z.string().min(1, 'Add a profile photo.')),
     headerImage: talentFields.headerImage.default(''),
+    photos: talentFields.photos.default([]),
     projects: talentFields.projects.default([]),
 }).refine(publishable, bioMessage).refine((v) => !v.otherRoles.includes(v.primaryRole), { path: ['otherRoles'], message: 'The main discipline is already set above.' });
 

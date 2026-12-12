@@ -534,6 +534,8 @@ model Talent {
   shortBio     String   @default("")
   profileImg   String   @default("")
   headerImage  String   @default("")
+  // Extra profile photos (poses), at most 8, in the order the profile shows them (client docs/12). Missing on older talent: none.
+  photos       String[]
   // [{ id, title, description, image }]
   projects     Json     @default("[]")
   createdAt    DateTime @default(now())
@@ -632,6 +634,21 @@ model StreamTerm {
 
   @@unique([kind, key])
   @@unique([kind, nameKey])
+}
+
+// Studio › Streaming › Cast & Crew: the people the Studio credits again and again, picked in a title's credits
+// instead of retyped. Titles keep their own { name, role } copies, so nothing here changes a title (client docs/12).
+model StreamPerson {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  // The name in lower case: one person per spelling.
+  nameKey   String   @unique
+  // cast | crew | both
+  kind      String   @default("cast")
+  // A crew member's usual jobs (Director, Editor…), at most 6; the first is filled in when they're picked.
+  roles     String[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 // A film or a series. The id (ttl_001) is in every stream site and app link, so it never changes or comes back.

@@ -849,11 +849,12 @@ paths:
     post:
       tags: [Talent]
       summary: Add a talent (Content Manager); the server gives the reference and slug
+      description: 'photos: up to 8 extra photos (uploads or https links), in the order the profile shows them; also on PATCH and in the public profiles ([] when none). Talent writes take bodies up to 12 MB, as one save can carry many photos.'
       security: [{ bearer: [] }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [firstName, primaryRole, base, languages, profileImg] } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [firstName, primaryRole, base, languages, profileImg], properties: { photos: { type: array, maxItems: 8, items: { type: string } } } } } } }
       responses:
         '201': { description: The talent }
-        '422': { description: 'A discipline not on the list, or publishing with a bio under 40 characters' }
+        '422': { description: 'A discipline not on the list, publishing with a bio under 40 characters, or more than 8 photos' }
   /talent/{id}:
     patch:
       tags: [Talent]
@@ -1003,6 +1004,12 @@ paths:
       tags: [Streaming]
       summary: 'Video types { id, name, slug }; POST, PATCH/DELETE /{id} (Content Manager; 409 type_in_use). /streaming/categories and /streaming/advisories work the same'
       responses: { '200': { description: The list } }
+  /streaming/people:
+    get:
+      tags: [Streaming]
+      summary: 'Cast & Crew (Studio only, any role): [{ id, name, kind: cast|crew|both, roles }], by name. POST, PATCH/DELETE /{id} (Content Manager). Name 1–80 characters, unique in any letter case (409 name_taken); up to 6 roles, each up to 40. Removing someone changes no title.'
+      security: [{ bearer: [] }]
+      responses: { '200': { description: The list }, '401': { description: Not signed in to the Studio } }
   /streaming/plans:
     get:
       tags: [Streaming]

@@ -20,6 +20,13 @@ const term = validate(schema.termParam, 'params');
 const editor = [requireAdmin, allow('content-manager')];
 const finance = [requireAdmin, allow('finance')];
 
+/* Cast & Crew: the Studio's saved list of people to credit (any Studio role reads; a Content Manager edits). Never public. */
+const person = validate(schema.personParam, 'params');
+router.get('/people', requireAdmin, controller.listPeople);
+router.post('/people', ...editor, validate(schema.createPersonBody), controller.createPerson);
+router.patch('/people/:id', person, ...editor, validate(schema.updatePersonBody), controller.updatePerson);
+router.delete('/people/:id', person, ...editor, controller.deletePerson);
+
 /* Catalogue (public). ?published=true is what the clients send; only published titles are ever listed here. */
 router.get('/titles', validate(schema.titlesQuery, 'query'), controller.listPublicTitles);
 router.get('/titles/:id', title, controller.getPublicTitle);

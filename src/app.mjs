@@ -100,6 +100,9 @@ export default function customizeApp(app) {
     // `app.use(express.json());` is setting up middleware in the Express app to parse incoming requests with JSON payloads. This middleware function parses the incoming request body and makes it available under the `req.body` property in your route handlers. It enables the Express app to handle JSON data sent in the request body of POST, PUT, and PATCH requests.
     // 2 MB: the Studio still sends images as data URLs until media uploads land (schemas/common.mjs, imageField).
     // Webhooks also keep the exact bytes they came with: their signature is over those (services/video).
+    // A talent save can carry up to 11 photos at once (profile, header, 8 extra, plus project images): it gets more room.
+    // Only the Studio's own talent writes (POST talent, PATCH talent/t-001) match.
+    app.use(/^\/api\/v1\/talent(\/t-\d+)?\/?$/, express.json({ limit: "12mb" }));
     app.use(express.json({ limit: "2mb", verify: (req, res, buf) => { if (req.originalUrl.includes("/webhooks/")) req.rawBody = buf; } }));
 
     // `app.use(express.urlencoded({extended: false}));` is setting up middleware in the Express app to parse incoming requests with URL-encoded payloads. This middleware function parses the incoming request body and makes it available under the `req.body` property in your route handlers. It enables the Express app to handle URL-encoded data sent in the request body of POST, PUT, and PATCH requests.

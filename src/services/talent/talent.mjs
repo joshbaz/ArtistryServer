@@ -3,7 +3,7 @@ import { AppError } from '../../utils/AppError.js';
 import { invalidate, invalidateSite } from '../../utils/sockets.js';
 import { allDisciplines, getOptionLists } from '../system/options.mjs';
 import { withNextNumber } from '../system/counters.mjs';
-import { dropFiles, storeImages } from '../streaming/media.mjs';
+import { dropFiles, storeImage, storeImages } from '../streaming/media.mjs';
 
 /**
  * The talent roster: one list for the Studio and the site. The Studio sees
@@ -13,13 +13,19 @@ import { dropFiles, storeImages } from '../streaming/media.mjs';
  */
 
 export const PROFILES_PAGE_SIZE = 20;
-const PUBLIC_FIELDS = ['id', 'talentId', 'firstName', 'primaryRole', 'otherRoles', 'skills', 'experience', 'base', 'languages', 'availability', 'shortBio', 'profileImg', 'headerImage', 'projects'];
+const PUBLIC_FIELDS = ['id', 'talentId', 'firstName', 'primaryRole', 'otherRoles', 'skills', 'experience', 'base', 'languages', 'availability', 'shortBio', 'profileImg', 'headerImage', 'photos', 'projects'];
 
 const notFound = () => new AppError('Talent not found.', 404);
 const profileNotFound = () => new AppError('Profile not found.', 404);
 
 /** As the Studio reads it: `id` is the slug, the same one in the profile's URL. */
-const toTalent = ({ id: _id, slug, createdAt: _c, updatedAt: _u, ...t }) => ({ ...t, id: slug, projects: Array.isArray(t.projects) ? t.projects : [] });
+const toTalent = ({ id: _id, slug, createdAt: _c, updatedAt: _u, ...t }) => ({
+    ...t,
+    id: slug,
+    // Talent from before extra photos have none.
+    photos: Array.isArray(t.photos) ? t.photos : [],
+    projects: Array.isArray(t.projects) ? t.projects : [],
+});
 
 /** The allowlist: when a field is added to Talent, nothing reaches the site unless it's named here. */
 const toProfile = (row) => {
@@ -49,15 +55,16 @@ const highestTalentNumber = async () => {
 
 /* Studio */
 
-/** Uploads in the photos and project images go to Spaces; the talent keeps the links. */
+/** Uploads in the photos, extra photos and project images go to Spaces; the talent keeps the links. */
 const storeTalentImages = async (data) => {
     await storeImages(data, ['profileImg', 'headerImage']);
+    if (Array.isArray(data.photos)) data.photos = await Promise.all(data.photos.map(storeImage));
     if (Array.isArray(data.projects)) data.projects = await Promise.all(data.projects.map((p) => storeImages({ ...p }, ['image'])));
     return data;
 };
 
 /** Every picture a talent holds. */
-const talentFiles = (t) => [t.profileImg, t.headerImage, ...(Array.isArray(t.projects) ? t.projects.map((p) => p?.image) : [])];
+const talentFiles = (t) => [t.profileImg, t.headerImage, ...(Array.isArray(t.photos) ? t.photos : []), ...(Array.isArray(t.projects) ? t.projects.map((p) => p?.image) : [])];
 
 export const listTalent = async () => (await prisma.talent.findMany({ orderBy: { talentId: 'asc' } })).map(toTalent);
 
@@ -66,14 +73,14 @@ export const createTalent = async (data) => {
     await storeTalentImages(data);
     const row = await withNextNumber('talent', highestTalentNumber, (n) => {
         const talentId = `T-${String(n).padStart(3, '0')}`;
-        return prisma.talent.create({ data: { ...data, projects: data.projects ?? [], talentId, slug: talentId.toLowerCase() } });
+        return prisma.talent.create({ data: { ...data, photos: data.photos ?? [], projects: data.projects ?? [], talentId, slug: talentId.toLowerCase() } });
     });
     changed(row.slug);
     return toTalent(row);
 };
 
 export const updateTalent = async (slug, patch) => {
-    const current = await prisma.talent.findUnique({ where: { slug }, select: { published: true, shortBio: true, profileImg: true, headerImage: true, projects: true } });
+    const current = await prisma.talent.findUnique({ where: { slug }, select: { published: true, shortBio: true, profileImg: true, headerImage: true, photos: true, projects: true } });
     if (!current) throw notFound();
     await checkDiscipline(patch.primaryRole);
     // Publishing from the list's toggle sends only `published`: the bio checked is the stored one.

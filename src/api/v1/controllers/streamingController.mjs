@@ -6,6 +6,7 @@ import * as settings from '../../../services/streaming/settings.mjs';
 import * as uploads from '../../../services/streaming/uploads.mjs';
 import * as playback from '../../../services/streaming/playback.mjs';
 import * as comments from '../../../services/streaming/comments.mjs';
+import * as people from '../../../services/streaming/people.mjs';
 
 /**
  * Studio › Streaming and the catalogue stream.theartistry360.com and the app
@@ -15,6 +16,12 @@ import * as comments from '../../../services/streaming/comments.mjs';
 
 const created = (res, data) => res.status(201).json({ data });
 const gone = (res) => res.status(204).end();
+
+/* Cast & Crew (Studio) */
+export const listPeople = async (req, res) => res.json({ data: await people.listPeople() });
+export const createPerson = async (req, res) => created(res, await people.createPerson(req.body));
+export const updatePerson = async (req, res) => res.json({ data: await people.updatePerson(req.params.id, req.body) });
+export const deletePerson = async (req, res) => gone(res, await people.deletePerson(req.params.id));
 
 /* Catalogue (public) */
 export const listPublicTitles = async (req, res) => res.json({ data: await titles.listPublicTitles({ q: req.query.q }) });

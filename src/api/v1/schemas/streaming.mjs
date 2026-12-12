@@ -25,6 +25,32 @@ const isoDate = z.iso.datetime({ offset: true, error: 'Use a full date and time.
 
 export const titleParam = z.object({ id: key });
 export const termParam = z.object({ id: key });
+
+/* Cast & Crew (Studio only) */
+
+const personName = z
+    .string()
+    .max(200)
+    .transform((v) => v.trim().replace(/\s+/g, ' '))
+    .pipe(z.string().min(1, 'Enter a name.').max(80, 'Keep the name under 80 characters.'));
+const roleMessage = 'Up to 6 roles, each under 40 characters.';
+const personFields = {
+    name: personName,
+    kind: z.enum(['cast', 'crew', 'both'], { error: 'Choose cast, crew or both.' }),
+    // Blank ones dropped and each kept once.
+    roles: z
+        .array(z.string().max(200).transform((v) => v.trim().replace(/\s+/g, ' ')), { error: roleMessage })
+        .transform((list) => [...new Set(list.filter(Boolean))])
+        .pipe(z.array(z.string().max(40, roleMessage)).max(6, roleMessage)),
+};
+
+/** POST streaming/people */
+export const createPersonBody = z.object({ ...personFields, kind: personFields.kind.default('cast'), roles: personFields.roles.default([]) });
+
+/** PATCH streaming/people/:id */
+export const updatePersonBody = z.object(personFields).partial();
+
+export const personParam = z.object({ id: objectId });
 export const seasonParam = z.object({ id: key, number: z.coerce.number().int().min(1).max(99) });
 export const episodeParam = z.object({ id: key, episodeId: key });
 
