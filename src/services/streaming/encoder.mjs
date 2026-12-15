@@ -88,11 +88,21 @@ const probe = async (src) => {
     return { duration, width: video.width, height: video.height, hasAudio: info.streams.some((s) => s.codec_type === 'audio') };
 };
 
+/**
+ * The original is read over a signed link while it encodes, which for a long
+ * film is a connection held open for an hour or more. Spaces can drop it, and
+ * ffmpeg on its own takes a dropped connection for the end of the file: it
+ * finishes "successfully" with the video cut short. These make it pick up
+ * where it stopped instead (a ranged request on a fresh connection).
+ */
+const HTTP_INPUT = ['-reconnect', '1', '-reconnect_on_network_error', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '30', '-rw_timeout', String(120e6)];
+
 const hlsArgs = ({ src, dir, ladder, hasAudio, keyInfo }) => {
     const split = `[0:v]format=yuv420p,split=${ladder.length}${ladder.map((_, i) => `[s${i}]`).join('')}`;
     const scales = ladder.map((r, i) => `[s${i}]scale=-2:${r.height}[v${i}]`);
     return [
         '-hide_banner', '-nostdin', '-y', '-loglevel', 'error', '-progress', 'pipe:1',
+        ...HTTP_INPUT,
         '-i', src,
         '-filter_complex', [split, ...scales].join(';'),
         ...ladder.flatMap((_, i) => ['-map', `[v${i}]`, ...(hasAudio ? ['-map', '0:a:0'] : [])]),
@@ -108,6 +118,12 @@ const hlsArgs = ({ src, dir, ladder, hasAudio, keyInfo }) => {
         '-var_stream_map', ladder.map((r, i) => (hasAudio ? `v:${i},a:${i},name:${r.name}` : `v:${i},name:${r.name}`)).join(' '),
         path.join(dir, '%v', 'index.m3u8'),
     ];
+};
+
+/** How long an HLS playlist plays, from its pieces' lengths. */
+export const playlistSeconds = async (file) => {
+    const text = await fs.readFile(file, 'utf8');
+    return [...text.matchAll(/^#EXTINF:([\d.]+)/gm)].reduce((sum, m) => sum + Number(m[1]), 0);
 };
 
 const walk = async (dir, base = dir) => {
@@ -134,10 +150,14 @@ const publish = async (dir, prefix, { open }) => {
     }
 };
 
-/** Encodes one asset, start to finish. Safe to run again: a ready one is left alone. */
-export const encodeAsset = async (id, { onProgress } = {}) => {
+/**
+ * Encodes one asset, start to finish. Safe to run again: a ready one is left
+ * alone, unless `again` (scripts/fix-short-videos.mjs), which encodes it over
+ * itself with the key it has, so viewers mid-way keep playing.
+ */
+export const encodeAsset = async (id, { onProgress, again = false } = {}) => {
     const asset = await prisma.videoAsset.findUnique({ where: { id } });
-    if (!asset || asset.status === 'ready' || asset.status === 'cancelled') return;
+    if (!asset || asset.status === 'cancelled' || (asset.status === 'ready' && !again)) return;
     const trailer = asset.kind === 'trailer';
     const target = { titleId: asset.titleId, episodeId: asset.episodeId, kind: asset.kind };
 
@@ -149,7 +169,7 @@ export const encodeAsset = async (id, { onProgress } = {}) => {
         const ladder = pickLadder(source.height);
 
         let keyInfo = null;
-        const key = trailer ? null : crypto.randomBytes(16);
+        const key = trailer ? null : asset.keyHex ? Buffer.from(asset.keyHex, 'hex') : crypto.randomBytes(16);
         if (key) {
             // The key stays off Spaces: it's in the database, and playback serves it.
             await fs.writeFile(path.join(work, 'key.bin'), key);
@@ -167,9 +187,15 @@ export const encodeAsset = async (id, { onProgress } = {}) => {
                 if (pct < reported + 2) return;
                 reported = pct;
                 onProgress?.(pct);
+                if (again) return; // a ready video doesn't show progress in the Studio
                 prisma.videoAsset.update({ where: { id }, data: { progress: pct } }).catch(() => {});
             },
         });
+        // Never publish a short encode: a second try reads the whole original again.
+        const encoded = await playlistSeconds(path.join(out, ladder[0].name, 'index.m3u8'));
+        if (encoded < source.duration - SEGMENT_SECONDS) {
+            throw new Error(`The encode stopped early: ${Math.round(encoded)}s of ${Math.round(source.duration)}s`);
+        }
         await run(env.FFMPEG_PATH, ['-hide_banner', '-nostdin', '-y', '-loglevel', 'error', '-ss', String(Math.min(10, source.duration * 0.1)), '-i', src, '-frames:v', '1', '-vf', 'scale=640:-2', path.join(out, 'thumb.jpg')]).catch(() => {});
 
         // Removed while it was encoding: don't send anything.

@@ -19,7 +19,8 @@
     "spaces:setup": "node scripts/spaces-setup.mjs",
     "images:move": "node scripts/move-images.mjs",
     "mail:test": "node scripts/send-test-email.mjs",
-    "payments:pending": "node scripts/check-pending-payments.mjs"
+    "payments:pending": "node scripts/check-pending-payments.mjs",
+    "videos:check": "node scripts/fix-short-videos.mjs"
   },
   "author": "Joshua Kimbareeba",
   "license": "MIT",
